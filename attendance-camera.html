@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ระบบเช็กชื่อด้วยใบหน้า (กล้องสด)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <style>
+    body { font-family: 'Prompt', sans-serif; background-color: #0f172a; color: #f8fafc; }
+    .video-container { position: relative; width: 100%; max-width: 640px; margin: 0 auto; border-radius: 1rem; overflow: hidden; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5); }
+    video { width: 100%; height: auto; display: block; transform: scaleX(-1); }
+    canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(-1); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ใส่ URL Web App (/exec) ของ Google Apps Script ที่นี่ -->
+  <script>
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzjzjq0bbWu_DxrS2svKH2bSFdPEyOxnL3ZVWTtwYe737lIKpWdwE5jl9HL97sdzkst/exec';
+  </script>
+
+  <!-- Navbar -->
+  <nav class="bg-slate-900/80 backdrop-blur-md border-b border-slate-800 px-6 py-4 sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white font-bold text-xl shadow-lg shadow-indigo-500/30">
+          AI
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-white leading-tight">ระบบเช็กชื่อด้วยใบหน้า</h1>
+          <p class="text-xs text-slate-400">Live Webcam Face Recognition Attendance</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <button id="btnStartCam" onclick="startCamera()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-lg font-medium text-sm transition flex items-center gap-2 shadow-lg shadow-emerald-600/20">
+          <span>📷</span> เปิดกล้อง Webcam
+        </button>
+        <button id="btnStopCam" onclick="stopCamera()" class="hidden bg-rose-600 hover:bg-rose-500 text-white px-4 py-2 rounded-lg font-medium text-sm transition flex items-center gap-2">
+          <span>⏹️</span> ปิดกล้อง
+        </button>
+        <button onclick="openRegisterModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg font-medium text-sm transition flex items-center gap-2 shadow-lg shadow-indigo-600/20">
+          <span>➕</span> ลงทะเบียนใบหน้า
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Left Column: Camera & Status -->
+    <div class="lg:col-span-7 flex flex-col gap-4">
+      <div id="modelStatus" class="bg-amber-500/10 border border-amber-500/30 text-amber-300 px-4 py-3 rounded-xl text-sm flex items-center gap-3">
+        <svg id="modelSpinner" class="animate-spin h-5 w-5 text-amber-400 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+        </svg>
+        <span id="modelStatusText">กำลังโหลดโมเดล AI ตรวจจับใบหน้า กรุณารอสักครู่...</span>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+        <div class="video-container bg-slate-950 aspect-video flex items-center justify-center relative" id="videoWrapper">
+          <div id="camPlaceholder" class="text-center p-6">
+            <div class="text-5xl mb-3 opacity-50">📸</div>
+            <p class="text-slate-400 font-medium">กล้องปิดอยู่</p>
+            <p class="text-slate-500 text-xs mt-1">กดปุ่ม "เปิดกล้อง Webcam" ด้านบนเพื่อเริ่มสแกนใบหน้า</p>
+          </div>
+          <video id="video" autoplay muted playsinline class="hidden"></video>
+        </div>
+
+        <div id="resultBanner" class="mt-4 p-4 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-between gap-3">
+          <div>
+            <p class="text-xs text-slate-400 uppercase tracking-wider">ผลการตรวจจับล่าสุด</p>
+            <h2 id="detectedName" class="text-xl font-bold text-slate-200 mt-0.5">รอการตรวจจับใบหน้า...</h2>
+            <p id="detectedTime" class="text-xs text-slate-400 mt-1">-</p>
+          </div>
+          <div id="statusBadge" class="px-4 py-1.5 rounded-full text-sm font-semibold bg-slate-700 text-slate-300 shrink-0">
+            พร้อมใช้งาน
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Attendance Log -->
+    <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col h-[600px]">
+      <div class="flex justify-between items-center pb-4 border-b border-slate-800">
+        <div>
+          <h3 class="font-bold text-white text-base">บันทึกการเช็กชื่อวันนี้</h3>
+          <p class="text-xs text-slate-400" id="todayDateDisplay"></p>
+        </div>
+        <button onclick="loadTodayAttendance()" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg transition">
+          🔄 รีเฟรช
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto mt-3 space-y-2.5 pr-1" id="attendanceList">
+        <p class="text-center text-slate-500 text-sm py-10">กำลังโหลดข้อมูล...</p>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Register Modal -->
+  <div id="registerModal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+      <div class="flex justify-between items-center mb-4">
+        <h3 class="text-lg font-bold text-white">ลงทะเบียนใบหน้านักเรียน</h3>
+        <button onclick="closeRegisterModal()" class="text-slate-400 hover:text-white text-xl">&times;</button>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1">ชื่อ - นามสกุล</label>
+          <input type="text" id="regFullName" placeholder="เช่น นายสมชาย ใจดี" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-indigo-500">
+        </div>
+
+        <div class="bg-slate-950 rounded-xl p-3 border border-slate-800 text-center">
+          <p class="text-xs text-slate-400 mb-2">ภาพใบหน้าปัจจุบันจากกล้อง Webcam</p>
+          <canvas id="snapshotCanvas" class="mx-auto rounded-lg bg-slate-900 max-h-44 border border-slate-700" style="position:static; transform:scaleX(-1); width:auto;"></canvas>
+          <button type="button" onclick="captureFaceForRegister()" class="mt-3 bg-slate-800 hover:bg-slate-700 text-indigo-400 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700">
+            📸 จับภาพใบหน้าใหม่
+          </button>
+        </div>
+
+        <div class="flex items-start gap-2.5 bg-indigo-950/30 border border-indigo-500/30 p-3 rounded-xl">
+          <input type="checkbox" id="pdpaConsent" class="mt-1 rounded text-indigo-600 focus:ring-indigo-500">
+          <label for="pdpaConsent" class="text-xs text-slate-300 leading-relaxed">
+            ข้าพเจ้ายินยอมให้ระบบจัดเก็บข้อมูลภาพใบหน้าและชื่อ-นามสกุล เพื่อใช้สำหรับการตรวจสอบและบันทึกเวลาเข้าเรียนเท่านั้น
+          </label>
+        </div>
+
+        <button id="btnSaveRegister" onclick="submitRegistration()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 rounded-xl transition shadow-lg shadow-indigo-600/30">
+          บันทึกข้อมูลลงทะเบียน
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+    let videoStream = null;
+    let detectionInterval = null;
+    let faceMatcher = null;
+    let modelsLoaded = false;
+    let currentRegisterDescriptor = null;
+    let cooldownSet = new Set();
+
+    document.getElementById('todayDateDisplay').innerText = new Date().toLocaleDateString('th-TH', {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+    });
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      await initAIModels();
+      loadTodayAttendance();
+    });
+
+    async function apiGet(action) {
+      const res = await fetch(`${APPS_SCRIPT_URL}?action=${encodeURIComponent(action)}`);
+      return await res.json();
+    }
+
+    async function apiPost(payload) {
+      const res = await fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      return await res.json();
+    }
+
+    async function initAIModels() {
+      const statusEl = document.getElementById('modelStatus');
+      const statusText = document.getElementById('modelStatusText');
+      const spinner = document.getElementById('modelSpinner');
+
+      try {
+        await Promise.all([
+          faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
+        modelsLoaded = true;
+        spinner.classList.add('hidden');
+        statusEl.className = 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 px-4 py-3 rounded-xl text-sm flex items-center gap-2';
+        statusText.innerText = 'โหลดโมเดล AI สำเร็จ! กำลังดึงฐานข้อมูลใบหน้า...';
+        await loadRegisteredFaces();
+      } catch (err) {
+        console.error(err);
+        spinner.classList.add('hidden');
+        statusEl.className = 'bg-rose-500/10 border border-rose-500/30 text-rose-300 px-4 py-3 rounded-xl text-sm flex items-center gap-2';
+        statusText.innerText = 'โหลดโมเดล AI ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต';
+      }
+    }
+
+    async function loadRegisteredFaces() {
+      const statusText = document.getElementById('modelStatusText');
+      try {
+        const result = await apiGet('getFaces');
+        const students = result && result.data ? result.data : [];
+        if (students.length > 0) {
+          const labeledDescriptors = students.map(s => {
+            const float32Array = new Float32Array(s.descriptor);
+            return new faceapi.LabeledFaceDescriptors(s.name, [float32Array]);
+          });
+          faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, 0.5);
+          statusText.innerText = `ระบบพร้อมใช้งาน (มีข้อมูลใบหน้าในระบบ ${students.length} คน)`;
+        } else {
+          faceMatcher = null;
+          statusText.innerText = 'ยังไม่มีข้อมูลใบหน้าในระบบ กรุณากดปุ่ม "ลงทะเบียนใบหน้า" ก่อนใช้งาน';
+        }
+      } catch (err) {
+        console.error(err);
+        statusText.innerText = 'เชื่อมต่อ Google Sheets ไม่สำเร็จ กรุณาตรวจสอบ APPS_SCRIPT_URL และการ Deploy';
+      }
+    }
+
+    async function startCamera() {
+      const video = document.getElementById('video');
+      try {
+        videoStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+          audio: false
+        });
+        video.srcObject = videoStream;
+        await video.play();
+
+        video.classList.remove('hidden');
+        document.getElementById('camPlaceholder').classList.add('hidden');
+        document.getElementById('btnStartCam').classList.add('hidden');
+        document.getElementById('btnStopCam').classList.remove('hidden');
+
+        startDetectionLoop();
+      } catch (err) {
+        console.error(err);
+        Swal.fire('ไม่สามารถเปิดกล้องได้', `${err.name}: ${err.message}`, 'error');
+      }
+    }
+
+    function stopCamera() {
+      if (videoStream) {
+        videoStream.getTracks().forEach(track => track.stop());
+        videoStream = null;
+      }
+      clearInterval(detectionInterval);
+      const video = document.getElementById('video');
+      video.pause();
+      video.srcObject = null;
+      video.classList.add('hidden');
+      document.getElementById('camPlaceholder').classList.remove('hidden');
+      document.getElementById('btnStartCam').classList.remove('hidden');
+      document.getElementById('btnStopCam').classList.add('hidden');
+
+      const oldCanvas = document.querySelector('#videoWrapper canvas');
+      if (oldCanvas) oldCanvas.remove();
+    }
+
+    function startDetectionLoop() {
+      const video = document.getElementById('video');
+      const wrapper = document.getElementById('videoWrapper');
+
+      const oldCanvas = wrapper.querySelector('canvas');
+      if (oldCanvas) oldCanvas.remove();
+
+      const canvas = faceapi.createCanvasFromMedia(video);
+      wrapper.append(canvas);
+
+      const displaySize = { width: video.clientWidth || 640, height: video.clientHeight || 480 };
+      faceapi.matchDimensions(canvas, displaySize);
+
+      detectionInterval = setInterval(async () => {
+        if (!videoStream || !modelsLoaded || video.readyState < 2) return;
+
+        const w = video.clientWidth;
+        const h = video.clientHeight;
+        if (w && h && (canvas.width !== w || canvas.height !== h)) {
+          faceapi.matchDimensions(canvas, { width: w, height: h });
+        }
+
+        const detections = await faceapi.detectAllFaces(video)
+          .withFaceLandmarks()
+          .withFaceDescriptors();
+
+        const resizedDetections = faceapi.resizeResults(detections, {
+          width: canvas.width,
+          height: canvas.height
+        });
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (resizedDetections.length === 0) return;
+
+        resizedDetections.forEach(detection => {
+          const box = detection.detection.box;
+          let label = 'ไม่พบข้อมูลใบหน้า';
+          let boxColor = '#f43f5e';
+
+          if (faceMatcher) {
+            const bestMatch = faceMatcher.findBestMatch(detection.descriptor);
+            if (bestMatch.label !== 'unknown') {
+              label = bestMatch.label;
+              boxColor = '#10b981';
+              handleMatchedFace(label);
+            } else {
+              handleUnknownFace();
+            }
+          } else {
+            handleUnknownFace();
+          }
+
+          ctx.strokeStyle = boxColor;
+          ctx.lineWidth = 3;
+          ctx.strokeRect(box.x, box.y, box.width, box.height);
+
+          ctx.save();
+          ctx.scale(-1, 1);
+          ctx.fillStyle = boxColor;
+          const textWidth = ctx.measureText(label).width + 20;
+          ctx.fillRect(-(box.x + box.width), box.y - 30, Math.max(box.width, textWidth), 30);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '16px Prompt, sans-serif';
+          ctx.fillText(label, -(box.x + box.width) + 8, box.y - 9);
+          ctx.restore();
+        });
+      }, 800);
+    }
+
+    async function handleMatchedFace(fullName) {
+      updateBanner(fullName, 'กำลังบันทึกการเช็กชื่อ...', 'bg-emerald-600 text-white', 'มาเรียน');
+
+      if (cooldownSet.has(fullName)) return;
+      cooldownSet.add(fullName);
+
+      try {
+        const res = await apiPost({ action: 'attendance', fullName });
+        if (res && res.success) {
+          updateBanner(
+            res.name,
+            `วันที่ ${res.date} เวลา ${res.time} น.`,
+            'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40',
+            res.status
+          );
+          if (!res.alreadyChecked) {
+            loadTodayAttendance();
+          }
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setTimeout(() => cooldownSet.delete(fullName), 10000);
+      }
+    }
+
+    function handleUnknownFace() {
+      updateBanner(
+        'ไม่พบข้อมูลใบหน้า',
+        'กรุณาลงทะเบียนข้อมูลใบหน้าก่อนเข้าใช้งาน',
+        'bg-rose-500/20 text-rose-300 border border-rose-500/40',
+        'ไม่พบข้อมูล'
+      );
+    }
+
+    function updateBanner(title, subtitle, badgeClass, badgeText) {
+      document.getElementById('detectedName').innerText = title;
+      document.getElementById('detectedTime').innerText = subtitle;
+      const badge = document.getElementById('statusBadge');
+      badge.className = `px-4 py-1.5 rounded-full text-sm font-semibold ${badgeClass}`;
+      badge.innerText = badgeText;
+    }
+
+    function openRegisterModal() {
+      if (!videoStream) {
+        Swal.fire('กรุณาเปิดกล้องก่อน', 'คุณต้องกดปุ่ม "เปิดกล้อง Webcam" เพื่อจับภาพใบหน้าสำหรับลงทะเบียน', 'warning');
+        return;
+      }
+      document.getElementById('registerModal').classList.remove('hidden');
+      document.getElementById('registerModal').classList.add('flex');
+      captureFaceForRegister();
+    }
+
+    function closeRegisterModal() {
+      document.getElementById('registerModal').classList.add('hidden');
+      document.getElementById('registerModal').classList.remove('flex');
+      currentRegisterDescriptor = null;
+    }
+
+    async function captureFaceForRegister() {
+      if (!modelsLoaded) {
+        Swal.fire('รอโหลดโมเดล AI', 'กรุณารอให้โมเดล AI โหลดเสร็จก่อนจับภาพใบหน้า', 'info');
+        return;
+      }
+      const video = document.getElementById('video');
+      const snapCanvas = document.getElementById('snapshotCanvas');
+      snapCanvas.width = 320;
+      snapCanvas.height = 240;
+      const ctx = snapCanvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+
+      const detection = await faceapi.detectSingleFace(snapCanvas)
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!detection) {
+        currentRegisterDescriptor = null;
+        Swal.fire('ไม่พบใบหน้าในภาพ', 'กรุณามองตรงไปที่กล้องในที่ที่มีแสงสว่างเพียงพอ แล้วกด "จับภาพใบหน้าใหม่"', 'warning');
+      } else {
+        currentRegisterDescriptor = Array.from(detection.descriptor);
+      }
+    }
+
+    async function submitRegistration() {
+      const fullName = document.getElementById('regFullName').value.trim();
+      const consent = document.getElementById('pdpaConsent').checked;
+
+      if (!fullName) {
+        Swal.fire('ข้อมูลไม่ครบ', 'กรุณากรอกชื่อ-นามสกุล', 'warning');
+        return;
+      }
+      if (!currentRegisterDescriptor) {
+        Swal.fire('ยังไม่มีข้อมูลใบหน้า', 'กรุณากดปุ่ม "จับภาพใบหน้าใหม่" ให้ระบบตรวจจับใบหน้าให้สำเร็จก่อน', 'warning');
+        return;
+      }
+      if (!consent) {
+        Swal.fire('กรุณายืนยันความยินยอม', 'โปรดติ๊กถูกเพื่อยินยอมให้บันทึกข้อมูลใบหน้า', 'warning');
+        return;
+      }
+
+      const btn = document.getElementById('btnSaveRegister');
+      btn.disabled = true;
+      btn.innerText = 'กำลังบันทึกข้อมูล...';
+
+      try {
+        const res = await apiPost({
+          action: 'register',
+          fullName,
+          descriptor: currentRegisterDescriptor
+        });
+        closeRegisterModal();
+        document.getElementById('regFullName').value = '';
+        document.getElementById('pdpaConsent').checked = false;
+        Swal.fire('สำเร็จ!', res.message || 'บันทึกข้อมูลเรียบร้อยแล้ว', 'success');
+        await loadRegisteredFaces();
+      } catch (err) {
+        console.error(err);
+        Swal.fire('เกิดข้อผิดพลาด', 'ไม่สามารถบันทึกข้อมูลลง Google Sheets ได้', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'บันทึกข้อมูลลงทะเบียน';
+      }
+    }
+
+    async function loadTodayAttendance() {
+      const container = document.getElementById('attendanceList');
+      try {
+        const result = await apiGet('getAttendance');
+        const records = result && result.data ? result.data : [];
+        if (records.length === 0) {
+          container.innerHTML = '<p class="text-center text-slate-500 text-sm py-10">ยังไม่มีรายการเช็กชื่อในวันนี้</p>';
+          return;
+        }
+        container.innerHTML = records.map(r => `
+          <div class="bg-slate-800/60 border border-slate-700/80 p-3.5 rounded-xl flex items-center justify-between">
+            <div>
+              <p class="font-semibold text-white text-sm">${r.name}</p>
+              <p class="text-xs text-slate-400 mt-0.5">📅 ${r.date} • ⏰ ${r.time} น.</p>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              ${r.status}
+            </span>
+          </div>
+        `).join('');
+      } catch (err) {
+        console.error(err);
+        container.innerHTML = '<p class="text-center text-rose-400 text-sm py-10">โหลดประวัติไม่สำเร็จ</p>';
+      }
+    }
+  </script>
+</body>
+</html>
